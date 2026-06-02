@@ -1,0 +1,37 @@
+# Python
+backend/venv/
+backend/__pycache__/
+backend/.env
+
+# uploads
+backend/uploads/
+backend/page_images/
+
+# vector db
+backend/chroma/
+backend/chroma_db/
+backend/uploads/
+backend/page_images/
+backend/__pycache__/
+backend/models/__pycache__/
+backend/routers/__pycache__/
+backend/services/__pycache__/
+# node
+frontend/node_modules/
+frontend/.next/
+frontend/dist/
+
+# python bytecode (anywhere)
+**/__pycache__/
+*.pyc
+
+# Claude Code 내부 설정/메모리 (공개 저장소에 포함하지 않음)
+.claude/
+
+# 기타
+backend/uploads/images/
+**/import zipfile.txt
+
+# macOS
+.DS_Store
+frontend/tsconfig.tsbuildinfo
