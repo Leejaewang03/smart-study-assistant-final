@@ -5,6 +5,11 @@ from database import Base
 
 
 class User(Base):
+    """서비스 사용자 계정.
+
+    문서와 채팅 세션은 user_id로 소유자를 구분해 계정별 데이터 격리를 구현한다.
+    """
+
     __tablename__ = "users"
 
     id = Column(Integer, primary_key=True, index=True)

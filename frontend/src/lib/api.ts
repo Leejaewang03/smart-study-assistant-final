@@ -32,6 +32,15 @@ export interface SessionResult {
   title: string | null;
 }
 
+export interface StoredChatMessage {
+  id: number;
+  role: 'user' | 'assistant';
+  content: string;
+  sources: Source[];
+  used_vision: boolean;
+  created_at: string;
+}
+
 export interface AskResult {
   question: string;
   used_vision: boolean;
@@ -145,6 +154,16 @@ export async function createSession(
   return handle<SessionResult>(res);
 }
 
+// 저장된 세션 메시지 조회. 문서를 다시 열 때 이전 대화를 복원한다.
+export async function getSessionMessages(
+  sessionId: number,
+): Promise<StoredChatMessage[]> {
+  const res = await fetch(`${API_BASE}/chat/sessions/${sessionId}/messages`, {
+    headers: authHeaders(),
+  });
+  return handle<StoredChatMessage[]>(res);
+}
+
 // ── 문서 라이브러리(Phase 3) ──
 export interface DocumentItem {
   id: number;
@@ -237,6 +256,7 @@ export async function askQuestionStream(
   let buffer = '';
 
   // SSE: 이벤트는 빈 줄(\n\n)로 구분, 각 줄은 "data: {json}"
+  // 네트워크 chunk가 이벤트 경계와 정확히 맞지 않으므로 buffer에 누적한 뒤 완성된 이벤트만 처리한다.
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
@@ -262,6 +282,7 @@ export async function askQuestionStream(
       try {
         evt = JSON.parse(payload);
       } catch {
+        // 스트리밍 중 깨진 조각이 들어오면 다음 이벤트 처리를 계속한다.
         continue;
       }
 

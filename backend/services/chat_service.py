@@ -1,9 +1,26 @@
+"""PDF RAG 답변 생성 서비스.
+
+핵심 흐름:
+1. 질문을 검색용 쿼리로 정리하고 ChromaDB에서 관련 청크를 찾는다.
+2. 질문이 이미지/표/도식 관련이면 필요한 페이지만 Vision API로 분석한다.
+3. Vision 분석 결과는 page_visuals.vision_summary에 캐싱해 같은 페이지 중복 비용을 줄인다.
+4. 텍스트 근거 + 이미지 분석 + 최근 대화 문맥을 합쳐 GPT 답변을 생성한다.
+"""
+
 import os
 import re
 import base64
 
 from dotenv import load_dotenv
-from openai import OpenAI
+from openai import (
+    APIConnectionError,
+    APIStatusError,
+    APITimeoutError,
+    AuthenticationError,
+    OpenAI,
+    OpenAIError,
+    RateLimitError,
+)
 
 from langchain_openai import ChatOpenAI
 from langchain_core.prompts import ChatPromptTemplate
@@ -34,7 +51,38 @@ answer_prompt = ChatPromptTemplate.from_messages([
 answer_chain = answer_prompt | llm | StrOutputParser()
 
 
+def public_ai_error_message(exc: Exception) -> str:
+    """OpenAI/LangChain errors often include sensitive request details.
+
+    Return a short message that can be safely shown to the frontend.
+    """
+    error_text = str(exc).lower()
+
+    if isinstance(exc, AuthenticationError) or "invalid_api_key" in error_text:
+        return (
+            "OpenAI API 키가 올바르지 않습니다. "
+            "backend/.env의 OPENAI_API_KEY를 새 키로 교체한 뒤 서버를 재시작하세요."
+        )
+
+    if isinstance(exc, RateLimitError):
+        return "OpenAI 사용 한도 또는 요청 제한에 걸렸습니다. 잠시 후 다시 시도하세요."
+
+    if isinstance(exc, (APIConnectionError, APITimeoutError)):
+        return "OpenAI 서버에 연결하지 못했습니다. 네트워크 상태를 확인한 뒤 다시 시도하세요."
+
+    if isinstance(exc, (APIStatusError, OpenAIError)):
+        return "OpenAI 응답 처리 중 오류가 발생했습니다. API 키와 사용 가능 모델을 확인하세요."
+
+    return "AI 답변 생성 중 오류가 발생했습니다."
+
+
+def is_ai_service_error(exc: Exception) -> bool:
+    error_text = str(exc).lower()
+    return isinstance(exc, OpenAIError) or "openai" in error_text or "api key" in error_text
+
+
 def needs_vision(question: str) -> bool:
+    """질문 문구만 보고 Vision API가 필요한지 간단히 판별한다."""
     keywords = [
         "그림", "이미지", "도식", "표", "차트", "그래프",
         "화면", "페이지", "슬라이드", "흐름도", "구조도",
@@ -96,6 +144,11 @@ def build_context_from_results(results):
 
 
 def get_target_pages_from_sources(question: str, sources):
+    """Vision을 호출할 대상 페이지를 고른다.
+
+    사용자가 "1페이지"처럼 명시하면 해당 페이지만 분석하고, 명시하지 않으면
+    텍스트 검색 결과 상위 페이지 중 최대 3개만 분석해 비용을 제한한다.
+    """
     explicit_page = extract_page_number_from_question(question)
 
     if explicit_page:
@@ -113,6 +166,11 @@ def get_target_pages_from_sources(question: str, sources):
 
 
 def analyze_page_visual_if_needed(db, document_id: int, page: int):
+    """페이지 이미지 분석을 필요할 때만 수행한다.
+
+    이미 vision_summary가 있으면 OpenAI Vision을 다시 호출하지 않고 DB 캐시를 반환한다.
+    비어 있을 때만 페이지 PNG를 base64로 인코딩해 Vision API에 보낸 뒤 결과를 저장한다.
+    """
     page_visual = (
         db.query(PageVisual)
         .filter(PageVisual.document_id == document_id)
@@ -132,6 +190,8 @@ def analyze_page_visual_if_needed(db, document_id: int, page: int):
 
     base64_image = encode_image_to_base64(page_visual.image_path)
 
+    # 이 지점이 실제 Vision API 비용이 발생하는 부분이다.
+    # 아래에서 summary를 저장하므로 같은 document_id/page 조합은 다음 질문부터 캐시를 쓴다.
     response = client.chat.completions.create(
         model="gpt-4o-mini",
         messages=[
@@ -182,6 +242,7 @@ def analyze_page_visual_if_needed(db, document_id: int, page: int):
 
 
 def build_vision_context(db, document_id: int, question: str, sources):
+    """선택된 페이지들의 Vision 요약을 프롬프트에 넣을 텍스트 블록으로 만든다."""
     target_pages = get_target_pages_from_sources(question, sources)
 
     vision_results = []
@@ -346,12 +407,14 @@ def prepare_answer(question: str, db=None, document_id: int | None = None, histo
 
     text_context, sources = build_context_from_results(search_results)
 
+    # 이미지 관련 질문이 아닐 때는 Vision API를 호출하지 않고 텍스트 RAG만 사용한다.
     use_vision = needs_vision(question)
 
     vision_context = ""
     vision_sources = []
 
     if use_vision and db is not None and document_id is not None:
+        # Lazy Vision: 필요한 질문이 들어온 순간에만 페이지 이미지를 분석한다.
         vision_context, vision_sources = build_vision_context(
             db=db,
             document_id=document_id,

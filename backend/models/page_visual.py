@@ -5,6 +5,12 @@ from database import Base
 
 
 class PageVisual(Base):
+    """PDF 페이지 단위 이미지와 Lazy Vision 캐시.
+
+    image_path는 업로드 시 생성된 페이지 PNG 경로이고, vision_summary는 이미지 질문이
+    처음 들어왔을 때만 채워진다. 이후 같은 페이지 질문은 이 캐시를 재사용한다.
+    """
+
     __tablename__ = "page_visuals"
 
     id = Column(Integer, primary_key=True, index=True)

@@ -1,4 +1,12 @@
+"""페이지 텍스트를 RAG 검색 단위로 나누는 서비스."""
+
+
 def chunk_pages(pages, chunk_size=800, overlap=150):
+    """페이지별 텍스트를 일정 길이 청크로 분할한다.
+
+    overlap을 두면 문장이 청크 경계에서 잘려도 앞뒤 문맥이 일부 보존되어
+    벡터 검색 시 관련 내용을 더 안정적으로 찾을 수 있다.
+    """
     chunks = []
 
     for page in pages:

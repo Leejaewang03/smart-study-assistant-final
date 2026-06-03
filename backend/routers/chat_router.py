@@ -1,3 +1,10 @@
+"""채팅 세션과 PDF 기반 질의응답 API.
+
+세션은 특정 문서와 연결되어 대화 기록을 저장한다. AI 프롬프트에는 전체 기록을 넣지 않고
+최근 HISTORY_LIMIT개 메시지만 넣어 토큰 비용을 제한한다. 문서를 다시 열면 기존 최신 세션을
+재사용해 이전 대화를 화면에 복원한다.
+"""
+
 import json
 from datetime import datetime
 
@@ -16,6 +23,8 @@ from services.chat_service import (
     prepare_answer,
     stream_answer_tokens,
     filter_sources_to_cited,
+    is_ai_service_error,
+    public_ai_error_message,
 )
 
 router = APIRouter(
@@ -24,6 +33,7 @@ router = APIRouter(
 )
 
 # 답변 시 프롬프트에 포함할 직전 대화 개수
+# 화면에는 전체 메시지를 보여주지만, LLM 비용 절감을 위해 프롬프트에는 최근 일부만 넣는다.
 HISTORY_LIMIT = 6
 
 
@@ -55,6 +65,24 @@ def create_session(
         # 제목 미지정 시 문서 파일명을 기본 제목으로 사용
         if not title:
             title = document.filename
+
+        # 같은 문서로 다시 들어오면 새 세션을 만들지 않고 최신 세션을 재사용한다.
+        # 이 덕분에 "문서 목록 → 채팅 → 문서 목록 → 다시 채팅" 흐름에서 대화가 이어진다.
+        existing_session = (
+            db.query(ChatSession)
+            .filter(
+                ChatSession.document_id == request.document_id,
+                ChatSession.user_id == current_user.id,
+            )
+            .order_by(ChatSession.updated_at.desc(), ChatSession.id.desc())
+            .first()
+        )
+        if existing_session:
+            return {
+                "id": existing_session.id,
+                "document_id": existing_session.document_id,
+                "title": existing_session.title,
+            }
 
     session = ChatSession(
         user_id=current_user.id,
@@ -99,6 +127,7 @@ def get_session_messages(
     )
 
     return [
+        # 프론트는 이 응답을 그대로 말풍선 목록으로 복원한다.
         {
             "id": message.id,
             "role": message.role,
@@ -127,12 +156,19 @@ def ask_question(
         request, db, current_user
     )
 
-    result = answer_question(
-        question=request.question,
-        db=db,
-        document_id=document_id,
-        history=history,
-    )
+    try:
+        result = answer_question(
+            question=request.question,
+            db=db,
+            document_id=document_id,
+            history=history,
+        )
+    except Exception as exc:  # noqa: BLE001
+        if is_ai_service_error(exc):
+            raise HTTPException(
+                status_code=502, detail=public_ai_error_message(exc)
+            ) from exc
+        raise
 
     # 대화 세션이면 질문/답변을 모두 저장해 다음 질문의 문맥으로 사용한다.
     if session is not None:
@@ -193,6 +229,8 @@ def _load_session_and_history(request: "AskRequest", db: Session, current_user: 
             .order_by(ChatMessage.id.asc())
             .all()
         )
+        # DB에는 전체 기록을 보존하지만, LLM 입력에는 최근 메시지만 사용한다.
+        # 오래된 대화까지 매번 보내면 토큰 비용과 응답 지연이 커진다.
         recent = previous[-HISTORY_LIMIT:]
         history = [
             {"role": message.role, "content": message.content}
@@ -213,17 +251,26 @@ def ask_question_stream(
     )
 
     # 검색 + Vision + 프롬프트 조립 (스트리밍 시작 전에 완료)
-    prep = prepare_answer(
-        question=request.question,
-        db=db,
-        document_id=document_id,
-        history=history,
-    )
+    try:
+        prep = prepare_answer(
+            question=request.question,
+            db=db,
+            document_id=document_id,
+            history=history,
+        )
+    except Exception as exc:  # noqa: BLE001
+        if is_ai_service_error(exc):
+            raise HTTPException(
+                status_code=502, detail=public_ai_error_message(exc)
+            ) from exc
+        raise
 
     def sse(obj) -> str:
         return f"data: {json.dumps(obj, ensure_ascii=False)}\n\n"
 
     def event_stream():
+        # SSE는 HTTP 연결을 유지하면서 meta/token/done 이벤트를 순서대로 보낸다.
+        # 프론트는 token 이벤트를 받을 때마다 말풍선을 이어 붙여 실시간 출력처럼 보여준다.
         # 먼저 Vision 사용 여부를 알린다.
         yield sse({"type": "meta", "used_vision": prep["use_vision"]})
 
@@ -233,7 +280,7 @@ def ask_question_stream(
                 full += token
                 yield sse({"type": "token", "text": token})
         except Exception as exc:  # noqa: BLE001
-            yield sse({"type": "error", "message": str(exc)})
+            yield sse({"type": "error", "message": public_ai_error_message(exc)})
             return
 
         # 답변이 실제 인용한 페이지만 출처로 남긴다.

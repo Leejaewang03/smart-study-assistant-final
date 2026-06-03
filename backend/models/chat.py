@@ -5,6 +5,12 @@ from database import Base
 
 
 class ChatSession(Base):
+    """하나의 문서에 대한 대화 묶음.
+
+    document_id는 일부러 ForeignKey를 걸지 않는다. 문서를 삭제해도 과거 대화 기록은
+    남겨둘 수 있게 하기 위한 설계다.
+    """
+
     __tablename__ = "chat_sessions"
 
     id = Column(Integer, primary_key=True, index=True)
@@ -26,6 +32,12 @@ class ChatSession(Base):
 
 
 class ChatMessage(Base):
+    """사용자/AI가 주고받은 실제 메시지.
+
+    sources에는 답변이 참고한 PDF 페이지 목록을 JSON 문자열로 저장해
+    나중에 대화 기록을 다시 열어도 출처 버튼을 복원할 수 있다.
+    """
+
     __tablename__ = "chat_messages"
 
     id = Column(Integer, primary_key=True, index=True)

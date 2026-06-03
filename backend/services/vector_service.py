@@ -13,17 +13,29 @@ from sentence_transformers import SentenceTransformer
 CHROMA_PATH = "chroma_db"
 COLLECTION_NAME = "documents"
 
-_model = SentenceTransformer("intfloat/multilingual-e5-small")
+_model: SentenceTransformer | None = None
+
+
+def get_model() -> SentenceTransformer:
+    """임베딩 모델을 최초 사용 시점에 로드한다.
+
+    서버 시작 시 바로 모델을 내려받으면 네트워크 문제로 API 전체가 뜨지 않을 수 있다.
+    지연 로딩을 사용하면 문서 업로드/검색 시점에만 모델 초기화 비용을 낸다.
+    """
+    global _model
+    if _model is None:
+        _model = SentenceTransformer("intfloat/multilingual-e5-small")
+    return _model
 
 
 class E5Embeddings(Embeddings):
     """e5 모델용 LangChain Embeddings. 문서/질의에 각각 접두어를 붙인다."""
 
     def embed_documents(self, texts: list[str]) -> list[list[float]]:
-        return _model.encode([f"passage: {text}" for text in texts]).tolist()
+        return get_model().encode([f"passage: {text}" for text in texts]).tolist()
 
     def embed_query(self, text: str) -> list[float]:
-        return _model.encode([f"query: {text}"]).tolist()[0]
+        return get_model().encode([f"query: {text}"]).tolist()[0]
 
 
 embeddings = E5Embeddings()
@@ -54,6 +66,7 @@ def _build_where(filename: str | None, user_id: int | None):
 def save_chunks_to_chroma(
     filename: str, chunks: list, user_id: int | None = None
 ) -> int:
+    """PDF 청크를 ChromaDB에 저장하고 저장된 청크 수를 반환한다."""
     if not chunks:
         return 0
 
@@ -93,6 +106,7 @@ def search_similar_chunks(
 
 
 def delete_document_from_chroma(filename: str, user_id: int | None = None) -> int:
+    """문서 삭제 시 MySQL 메타데이터와 함께 ChromaDB 벡터도 정리한다."""
     found = vectorstore.get(where=_build_where(filename, user_id))
     ids = found.get("ids", [])
     if ids:

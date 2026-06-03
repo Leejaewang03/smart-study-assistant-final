@@ -1,3 +1,5 @@
+// 업로드된 PDF 문서 라이브러리 화면.
+// 사용자는 여기서 문서를 검색/정렬/삭제하고, 특정 문서를 선택해 채팅 화면으로 이동한다.
 import { ChangeEvent, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
@@ -50,6 +52,7 @@ export default function DocumentsPage() {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const fetchDocs = async () => {
+    // 백엔드에서 현재 로그인 사용자의 문서만 내려준다.
     setIsLoading(true);
     try {
       const data = await listDocuments({
@@ -89,6 +92,7 @@ export default function DocumentsPage() {
     setIsUploading(true);
     const loading = toast.loading('PDF 분석 중… (업로드/임베딩)');
     try {
+      // 업로드 API 안에서 텍스트 추출, 청킹, ChromaDB 저장, 페이지 이미지 렌더링이 모두 수행된다.
       await uploadDocument(file);
       toast.success('업로드 완료!', { id: loading });
       await fetchDocs();
@@ -121,6 +125,7 @@ export default function DocumentsPage() {
   };
 
   const openChat = (doc: DocumentItem) => {
+    // 라우터 state로 documentId와 filename을 넘겨 ChatPage가 기존 세션/메시지를 복원하게 한다.
     navigate('/chat', {
       state: { documentId: doc.id, filename: doc.filename },
     });
@@ -229,6 +234,7 @@ export default function DocumentsPage() {
                   title="채팅하기"
                 >
                   {doc.thumbnail_url ? (
+                    // 썸네일은 백엔드가 PDF 1페이지를 PNG로 렌더링한 결과를 재사용한다.
                     <img
                       src={`${API_BASE}${doc.thumbnail_url}`}
                       alt={`${displayFilename(doc.filename)} 미리보기`}

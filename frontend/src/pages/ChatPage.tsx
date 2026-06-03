@@ -1,3 +1,5 @@
+// PDF 채팅 화면.
+// 왼쪽에는 PDF 뷰어를, 오른쪽에는 채팅 UI를 배치해 답변 출처 페이지를 바로 확인할 수 있게 한다.
 import {
   ChangeEvent,
   DragEvent,
@@ -15,6 +17,7 @@ import {
   askQuestionStream,
   createSession,
   displayFilename,
+  getSessionMessages,
   uploadDocument,
 } from '../lib/api';
 import ThemeToggle from '../components/ui/ThemeToggle';
@@ -40,6 +43,7 @@ export default function ChatPage() {
   const [input, setInput] = useState('');
   const [isAsking, setIsAsking] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
+  const [isLoadingMessages, setIsLoadingMessages] = useState(false);
   // 업로드 완료 후 백엔드가 발급한 대화 세션 id. 질문 시 함께 보내 대화를 기억시킨다.
   const [conversationId, setConversationId] = useState<number | null>(null);
   // 라이브러리에서 연 기존 문서(서버에 이미 업로드됨). 로컬 업로드와 구분된다.
@@ -77,7 +81,8 @@ export default function ChatPage() {
     });
   }, [messages, isAsking]);
 
-  // 라이브러리에서 기존 문서를 열고 들어온 경우: 업로드 없이 세션만 새로 만든다.
+  // 라이브러리에서 기존 문서를 열고 들어온 경우:
+  // 업로드는 건너뛰고, 백엔드에서 해당 문서의 최신 세션과 저장된 메시지를 불러와 대화를 복원한다.
   useEffect(() => {
     if (!openedDoc?.documentId || !openedDoc.filename) return;
 
@@ -95,12 +100,29 @@ export default function ChatPage() {
     });
 
     (async () => {
+      setIsLoadingMessages(true);
       try {
         const session = await createSession(docId);
-        if (!cancelled) setConversationId(session.id);
+        const storedMessages = await getSessionMessages(session.id);
+        if (!cancelled) {
+          setConversationId(session.id);
+          // DB에 저장된 메시지 형식을 화면용 ChatMessage 형식으로 변환한다.
+          setMessages(
+            storedMessages.map((message) => ({
+              id: String(message.id),
+              role: message.role,
+              content: message.content,
+              timestamp: new Date(message.created_at).getTime(),
+              sources: message.sources,
+              usedVision: message.used_vision,
+            })),
+          );
+        }
       } catch (err) {
         console.error(err);
         if (!cancelled) toast.error('대화 세션 생성에 실패했습니다.');
+      } finally {
+        if (!cancelled) setIsLoadingMessages(false);
       }
     })();
 
@@ -128,6 +150,7 @@ export default function ChatPage() {
     setPdfJump({ page: 1, nonce: 0 });
 
     // 백엔드로 업로드 → 청킹/임베딩/페이지이미지 처리 후 대화 세션 생성
+    // 업로드 직후 세션을 만들어야 이후 질문이 같은 document_id와 대화 기록에 연결된다.
     setIsUploading(true);
     const loadingToast = toast.loading('PDF 분석 중… (업로드/임베딩)');
     try {
@@ -200,6 +223,7 @@ export default function ChatPage() {
       );
 
     try {
+      // SSE 스트리밍: 답변 전체가 끝날 때까지 기다리지 않고 token 이벤트마다 말풍선을 갱신한다.
       await askQuestionStream(text, conversationId, {
         onToken: (chunk) =>
           setMessages((prev) =>
@@ -207,8 +231,10 @@ export default function ChatPage() {
               m.id === botId ? { ...m, content: m.content + chunk } : m,
             ),
           ),
-        onDone: (data) =>
-          patchBot({ sources: data.sources, usedVision: data.used_vision }),
+        onDone: (data) => {
+          // 마지막 done 이벤트에서 출처 페이지와 Vision 사용 여부를 받아 말풍선 하단에 표시한다.
+          patchBot({ sources: data.sources, usedVision: data.used_vision });
+        },
         onError: (message) => patchBot({ content: `답변 생성 실패: ${message}` }),
       });
     } catch (err) {
@@ -346,7 +372,11 @@ export default function ChatPage() {
             ref={scrollRef}
             className="flex-1 space-y-4 overflow-y-auto p-6"
           >
-            {messages.length === 0 && !isAsking && (
+            {isLoadingMessages ? (
+              <div className="flex h-full flex-col items-center justify-center text-center text-gray-400 dark:text-gray-500">
+                <p className="text-sm">이전 대화를 불러오는 중…</p>
+              </div>
+            ) : messages.length === 0 && !isAsking ? (
               <div className="flex h-full flex-col items-center justify-center text-center text-gray-400 dark:text-gray-500">
                 <div className="text-3xl" aria-hidden="true">
                   💬
@@ -357,7 +387,7 @@ export default function ChatPage() {
                     : 'PDF를 업로드하면 질문할 수 있어요'}
                 </p>
               </div>
-            )}
+            ) : null}
 
             {messages.map((m) => (
               <div
@@ -399,12 +429,13 @@ export default function ChatPage() {
                               <button
                                 key={`${s.page}-${i}`}
                                 type="button"
-                                onClick={() =>
+                                onClick={() => {
+                                  // 출처 페이지를 누르면 PDF iframe을 해당 페이지 해시로 다시 로드한다.
                                   setPdfJump((p) => ({
                                     page: s.page,
                                     nonce: p.nonce + 1,
-                                  }))
-                                }
+                                  }));
+                                }}
                                 title={`${s.page}페이지로 이동`}
                                 className="underline hover:text-violet-600"
                               >

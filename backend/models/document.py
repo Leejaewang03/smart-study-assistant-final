@@ -5,6 +5,12 @@ from database import Base
 
 
 class Document(Base):
+    """업로드된 PDF 문서 메타데이터.
+
+    원본 파일은 로컬 uploads/에 저장하고, 이 테이블은 소유자와 파일 경로,
+    페이지/청크 수 같은 조회용 정보를 관리한다.
+    """
+
     __tablename__ = "documents"
 
     id = Column(Integer, primary_key=True, index=True)

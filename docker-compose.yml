@@ -12,6 +12,26 @@ services:
       - "3307:3306"
     volumes:
       - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-prootpassword"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  flyway:
+    image: flyway/flyway:10
+    container_name: smart-study-flyway
+    depends_on:
+      mysql:
+        condition: service_healthy
+    command:
+      - -url=jdbc:mysql://mysql:3306/smart_study?allowPublicKeyRetrieval=true&useSSL=false
+      - -user=smart_user
+      - -password=smart_password
+      - -connectRetries=60
+      - migrate
+    volumes:
+      - ./db/migration:/flyway/sql:ro
 
 volumes:
   mysql_data:

@@ -76,13 +76,18 @@ PDF 업로드(로그인 필요)
 
 ## 실행 방법
 
-### 1. MySQL (Docker)
+### 1. MySQL + Flyway (Docker)
 
 ```bash
-docker compose up -d      # 실행 (포트 3307)
-docker compose down       # 종료
-docker compose down -v    # DB 완전 초기화
+docker compose up -d mysql          # MySQL 실행 (포트 3307)
+docker compose run --rm flyway      # DB 마이그레이션 적용
+
+docker compose down                 # 종료
+docker compose down -v              # DB 완전 초기화
 ```
+
+> 기존 `create_all()` 기반 개발 DB에서 전환하는 경우에는 테이블 구조가 맞지 않을 수 있습니다.
+> 개발 데이터가 필요 없다면 `docker compose down -v` 후 다시 마이그레이션을 적용하세요.
 
 ### 2. Backend (FastAPI)
 
@@ -91,10 +96,7 @@ cd backend
 python -m venv venv
 .\venv\Scripts\Activate.ps1            # macOS/Linux: source venv/bin/activate
 
-pip install fastapi uvicorn python-multipart sqlalchemy pymysql python-dotenv
-pip install pymupdf chromadb sentence-transformers
-pip install langchain langchain-openai langchain-chroma
-pip install openai PyJWT bcrypt email-validator
+pip install -r requirements.txt
 
 uvicorn main:app --reload --port 8000
 ```
@@ -145,4 +147,5 @@ JWT_EXPIRE_MINUTES=10080
 ## 참고
 
 - 임베딩 모델/벡터 스토어를 e5 + LangChain Chroma 로 교체했기 때문에, 기존에 다른 설정으로 올린 PDF는 **재업로드(재인덱싱)** 가 필요합니다.
-- `Base.metadata.create_all` 은 기존 테이블을 ALTER 하지 않으므로, 스키마 변경 시 DB 초기화가 필요할 수 있습니다.
+- MySQL 스키마는 Flyway 마이그레이션(`db/migration`)으로 관리합니다.
+- ChromaDB(`backend/chroma_db`)는 PDF 청크 임베딩 저장소이며, 임베딩 모델이나 청크 정책 변경 시 삭제 후 PDF 재업로드로 재인덱싱합니다.
